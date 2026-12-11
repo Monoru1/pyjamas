@@ -10,7 +10,8 @@ interface VariantPickerProps {
 }
 
 const orderedSizes = [
-  '3-6 mois', '6-9 mois', '9-12 mois', '12-18 mois', '18-24 mois',
+  '3-12 mois', '3-6 mois', '6-9 mois', '9-12 mois', '12-18 mois', '18-24 mois',
+  '2-5 ans', '6-10 ans', '12-14 ans',
   ...Array.from({ length: 13 }, (_, index) => `${index + 1} ${index === 0 ? 'an' : 'ans'}`),
   'S', 'M', 'L', 'XL', 'XXL', '3XL', 'Unique',
 ];
@@ -29,8 +30,9 @@ export function VariantPicker({ product }: VariantPickerProps) {
       }),
     [product.variants],
   );
-  const [selectedId, setSelectedId] = useState(activeVariants[0]?.id ?? '');
-  const selected = activeVariants.find((variant) => variant.id === selectedId) ?? activeVariants[0];
+  const [selectedId, setSelectedId] = useState('');
+  const selected = activeVariants.find((variant) => variant.id === selectedId)
+    ?? activeVariants.find((variant) => variant.stockQuantity > 0) ?? activeVariants[0];
 
   if (!selected) {
     return (
@@ -50,6 +52,7 @@ export function VariantPicker({ product }: VariantPickerProps) {
             <button
               key={variant.id}
               type="button"
+              aria-pressed={selected.id === variant.id}
               onClick={() => setSelectedId(variant.id)}
               className={`rounded-2xl border p-4 text-left transition ${
                 selected.id === variant.id
@@ -65,7 +68,7 @@ export function VariantPicker({ product }: VariantPickerProps) {
                 </div>
                 <div className="text-left sm:text-right">{variant.compareAtPrice && variant.compareAtPrice > variant.price ? <span className="mb-1 inline-flex rounded-full bg-brand-primary px-2 py-1 text-[10px] font-bold text-white">PROMOTION</span> : null}<p className="font-semibold text-brand-primary">{formatPrice(variant.price, variant.currencyCode)}</p>{variant.compareAtPrice && variant.compareAtPrice > variant.price ? <p className="text-xs text-foreground/45 line-through">{formatPrice(variant.compareAtPrice, variant.currencyCode)}</p> : null}</div>
               </div>
-              <p className="mt-2 text-sm text-foreground/60">Stock : {variant.stockQuantity}</p>
+              <p className="mt-2 text-sm text-foreground/60">{variant.stockQuantity > 0 ? `Stock : ${variant.stockQuantity}` : 'Indisponible'}</p>
             </button>
           ))}
         </div>

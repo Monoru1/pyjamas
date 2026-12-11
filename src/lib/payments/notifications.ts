@@ -1,5 +1,8 @@
 import 'server-only';
 import { z } from 'zod';
+import { staffRecipients } from './staff-recipients';
+
+export { staffRecipients } from './staff-recipients';
 import { trustedSiteOrigin } from '@/lib/security/urls';
 import { paymentDeployment } from './fedapay';
 import { operationsDatabase } from './operations';
@@ -10,16 +13,6 @@ import { storeIdentity } from '@/lib/legal/store-identity';
 
 const emailAddress = z.email();
 type Mail = { from: string; to: string | string[]; subject: string; text: string; html?: string; reply_to?: string };
-
-/** Staff recipients for paid-order alerts: ORDER_ADMIN_EMAIL may list several addresses (comma separated). */
-export function staffRecipients(value = process.env.ORDER_ADMIN_EMAIL) {
-  const seen = new Set<string>();
-  return (value || '').split(',').map(item => item.trim()).filter(item => {
-    const key = item.toLowerCase();
-    if (!item || seen.has(key) || !emailAddress.safeParse(item).success) return false;
-    seen.add(key); return true;
-  }).slice(0, 5);
-}
 
 class EmailDeliveryError extends Error {
   constructor(readonly permanent: boolean, code: string) { super(code); }

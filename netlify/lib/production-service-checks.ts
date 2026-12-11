@@ -1,3 +1,5 @@
+import { staffRecipients } from '../../src/lib/payments/staff-recipients';
+
 const productionDatabase = 'https://pukvrerdloudfiphomsj.supabase.co';
 const siteId = '42bea529-6f67-4dfb-b5e0-642cf9ce7456';
 const origin = 'https://pyjamas25.netlify.app';
@@ -16,9 +18,11 @@ const object = (value: unknown): Record<string, unknown> => value && typeof valu
  */
 export async function runProductionServiceChecks(event: ProductionDeployEvent, env: Env, fetcher: typeof fetch = fetch) {
   const runId = env.COMMERCE_VALIDATION_RUN_ID || '';
+  const commerceFlags = ['FEDAPAY_ENABLED', 'FEDAPAY_LIVE_APPROVED', 'PAYMENT_CHECKOUT_ENABLED', 'ORDER_NOTIFICATIONS_ENABLED'];
+  const consistentConfiguration = ['false', 'true'].some(value => commerceFlags.every(key => env[key] === value));
   if (event.site?.id !== siteId || event.deploy?.context !== 'production' || event.deploy.branch !== 'main'
     || !event.deploy.publishedAt || !uuid.test(runId) || env.NEXT_PUBLIC_SUPABASE_URL !== productionDatabase
-    || !env.SUPABASE_SERVICE_ROLE_KEY || ['FEDAPAY_ENABLED', 'FEDAPAY_LIVE_APPROVED', 'PAYMENT_CHECKOUT_ENABLED', 'ORDER_NOTIFICATIONS_ENABLED'].some(key => env[key] !== 'false')) return null;
+    || !env.SUPABASE_SERVICE_ROLE_KEY || !consistentConfiguration) return null;
 
   async function json(url: string, init: RequestInit, code: string): Promise<unknown> {
     let response: Response;
@@ -81,16 +85,16 @@ export async function runProductionServiceChecks(event: ProductionDeployEvent, e
       secretMatches, accountMatches: match?.account_id === historical.merchant, tlsVerified: match?.ssl_verify === true };
   });
   await check('resend', async () => {
-    const to = env.ORDER_ADMIN_EMAIL || '';
+    const to = staffRecipients(env.ORDER_ADMIN_EMAIL ?? '');
     const allowed = (env.ORDER_TEST_EMAILS || '').split(',').map(value => value.trim().toLowerCase());
     if (!env.RESEND_API_KEY?.startsWith('re_') || env.ORDER_EMAIL_FROM !== 'La Maison des Pyjamas <notifications@ryadsaka.com>'
-      || !allowed.includes(to.toLowerCase()) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw new CheckError('technical_email_not_configured');
+      || !to.length || !to.every(address => allowed.includes(address.toLowerCase()))) throw new CheckError('technical_email_not_configured');
     const message = object(await json('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': `technical-production-${runId}` },
       body: JSON.stringify({ from: env.ORDER_EMAIL_FROM, to, subject: 'Vérification technique du serveur — La Maison des Pyjamas',
         text: 'Vérification technique de la messagerie depuis le serveur Netlify de production. Ce message ne correspond à aucune commande et ne confirme aucun paiement. Aucun débit effectué.',
         html: '<!doctype html><html lang="fr"><body><h1>La Maison des Pyjamas</h1><p>Vérification technique depuis le serveur de production.</p><p>Aucune commande créée et aucun paiement confirmé. Aucun débit effectué.</p></body></html>' }) }, 'resend'));
     if (typeof message.id !== 'string' || !uuid.test(message.id)) throw new CheckError('email_acknowledgement_invalid');
-    return { ok: true, messageId: message.id, accepted: true, delivered: false, commercialOrderCreated: false };
+    return { ok: true, messageId: message.id, recipients: to.length, accepted: true, delivered: false, commercialOrderCreated: false };
   });
   const result = { state: 'completed', runId, deployId: event.deploy.id, commit: event.deploy.commitRef,
     completedAt: new Date().toISOString(), checks, financialMutation: false, historicalDataChanged: false };

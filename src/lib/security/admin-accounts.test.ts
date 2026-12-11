@@ -165,6 +165,7 @@ it('deploys with the confirmed owner and binds only the original manager after c
     });
     expect(await check(ownerId)).toEqual([{ allowed: true }]);
     expect(await check(managerId)).toEqual([{ allowed: false }]);
+    await empty.exec(readFileSync('supabase/migrations/20261211141725_bind_reserved_admin_on_confirmation.sql', 'utf8'));
     await empty.query("update auth.users set email='other-manager@example.test' where id=$1", [managerId]);
     await empty.query("insert into auth.users values ($1,'lamaisondespyjamas@gmail.com',now())", [replacementId]);
     await empty.exec('select * from private.bind_authorized_admins()');
@@ -173,7 +174,7 @@ it('deploys with the confirmed owner and binds only the original manager after c
     await empty.query("update auth.users set email='lamaisondespyjamas@gmail.com' where id=$1", [managerId]);
     await empty.query('update auth.users set email_confirmed_at=now() where id=$1', [managerId]);
     const states = (await empty.query<{ email: string; state: string }>('select email,state from private.bind_authorized_admins() order by email')).rows;
-    expect(states).toEqual([{ email: 'lamaisondespyjamas@gmail.com', state: 'bound' }, { email: 'sakryad@gmail.com', state: 'already_bound' }]);
+    expect(states).toEqual([{ email: 'lamaisondespyjamas@gmail.com', state: 'already_bound' }, { email: 'sakryad@gmail.com', state: 'already_bound' }]);
     expect(await check(managerId)).toEqual([{ allowed: true }]);
     expect(await check(replacementId)).toEqual([{ allowed: false }]);
     await empty.exec('select * from private.bind_authorized_admins()');

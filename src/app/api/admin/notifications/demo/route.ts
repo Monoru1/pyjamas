@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createClient } from '@/lib/supabase/server';
 import { trustedSiteOrigin } from '@/lib/security/urls';
-import { allowedEmail, demoEmailEnabled, sendOrderEmail } from '@/lib/payments/notifications';
+import { allowedEmail, demoEmailEnabled, sendOrderEmail, staffRecipients } from '@/lib/payments/notifications';
 import { operationsDatabase } from '@/lib/payments/operations';
 import { demoEmailOrder, isEmailKind, renderOrderEmail } from '@/lib/payments/order-email';
 import { HttpInputError, readLimitedBody, requireBrowserOrigin } from '@/lib/payments/read-body';
@@ -25,9 +25,9 @@ export async function POST(request: Request) {
     const next = new URL('/admin/emails', origin);
     next.searchParams.set('modele', kind);
     const from = process.env.ORDER_EMAIL_FROM;
-    const to = process.env.ORDER_ADMIN_EMAIL;
+    const to = staffRecipients();
     try {
-      if (!from || !to || !allowedEmail(to, true) || !process.env.RESEND_API_KEY) throw new Error('demo_disabled');
+      if (!from || !to.length || !to.every(address => allowedEmail(address, true)) || !process.env.RESEND_API_KEY) throw new Error('demo_disabled');
       const { subject, html, text } = renderOrderEmail(kind, demoEmailOrder, origin);
       const mail = { from, to, subject, html, text };
       const key = createHash('sha256').update(JSON.stringify(mail)).digest('hex');
@@ -40,7 +40,7 @@ export async function POST(request: Request) {
       // Same model within the provider window reuses the key: a second click sends nothing new.
       const providerId = await sendOrderEmail(mail, `demo-${key}`, fetch, origin);
       const { error: historyError } = await history.from('notification_demo_sends').upsert({
-        idempotency_key: key, kind, recipient: to, staff_user_id: user.id,
+        idempotency_key: key, kind, recipient: to.join(', '), staff_user_id: user.id,
         provider_message_id: providerId, last_requested_at: new Date().toISOString(),
       }, { onConflict: 'idempotency_key' });
       if (historyError) {

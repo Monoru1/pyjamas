@@ -51,12 +51,26 @@ it('uses only provider reads, quote reads, an audit record and one technical ema
   const serialized = JSON.stringify(result);
   for (const secret of [env.SUPABASE_SERVICE_ROLE_KEY, env.FEDAPAY_SECRET_KEY, env.FEDAPAY_WEBHOOK_SECRET, env.RESEND_API_KEY, 'private@example.test', 'receipt_url']) expect(serialized).not.toContain(secret);
 });
-it('does nothing for previews, another project, an absent authorization or open sales', async () => {
+it('does nothing for previews, another project, an absent authorization or partially enabled sales', async () => {
   const { fetcher } = setup();
   for (const e of [{ ...event, deploy: { ...event.deploy, context: 'deploy-preview' } }, { ...event, site: { id: 'other' } }]) expect(await runProductionServiceChecks(e, env, fetcher)).toBeNull();
   for (const override of [{ COMMERCE_VALIDATION_RUN_ID: '' }, { NEXT_PUBLIC_SUPABASE_URL: 'https://recipe.supabase.co' }, { PAYMENT_CHECKOUT_ENABLED: 'true' }, { ORDER_NOTIFICATIONS_ENABLED: 'true' }]) expect(await runProductionServiceChecks(event, { ...env, ...override }, fetcher)).toBeNull();
   expect(fetcher).not.toHaveBeenCalled();
 });
+it('routes a single technical message to both allowed admins with checkout open', async () => {
+  const { fetcher } = setup();
+  const result = await runProductionServiceChecks(event, {
+    ...env, FEDAPAY_ENABLED: 'true', FEDAPAY_LIVE_APPROVED: 'true',
+    PAYMENT_CHECKOUT_ENABLED: 'true', ORDER_NOTIFICATIONS_ENABLED: 'true',
+    ORDER_ADMIN_EMAIL: 'staff@example.test, manager@example.test, STAFF@example.test',
+    ORDER_TEST_EMAILS: 'staff@example.test, manager@example.test',
+  }, fetcher);
+  expect(result?.checks.resend).toMatchObject({ ok: true, recipients: 2 });
+  const calls = fetcher.mock.calls.filter(([url]) => url === 'https://api.resend.com/emails');
+  expect(calls).toHaveLength(1);
+  expect(JSON.parse(String(calls[0][1]?.body)).to).toEqual(['staff@example.test', 'manager@example.test']);
+});
+
 it('a repeated event never repeats provider reads or email sends', async () => {
   const { fetcher } = setup({ duplicate: true });
   expect(await runProductionServiceChecks(event, env, fetcher)).toBeNull();
