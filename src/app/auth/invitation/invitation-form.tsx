@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { isAdminInvitationTokenHash } from '@/lib/security/admin-invitation';
 import { createClient } from '@/lib/supabase/client';
 
 export function InvitationForm() {
@@ -12,7 +13,7 @@ export function InvitationForm() {
   async function acceptInvitation() {
     if (pending) return;
     const tokenHash = new URLSearchParams(window.location.hash.slice(1)).get('token_hash');
-    if (!tokenHash || !/^[a-f0-9]{64}$/i.test(tokenHash)) {
+    if (!isAdminInvitationTokenHash(tokenHash)) {
       setError(true);
       return;
     }

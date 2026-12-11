@@ -98,7 +98,7 @@ it('stores only a safe error code when the provider returns a private failure bo
 it('resends only to the reserved admin and initializes one unpaid Live checkout', async () => {
   const adminId = 'c7433a6e-64be-4117-b22b-35ef75daeaa2';
   const email = 'lamaisondespyjamas@gmail.com';
-  const inviteSecret = 'a'.repeat(64);
+  const inviteSecret = 'a'.repeat(56);
   const paymentToken = 'a-private-checkout-token';
   const live = {
     id: 1234, status: 'pending', amount: 100, currency: { iso: 'XOF' }, account_id: 101915,
@@ -165,4 +165,25 @@ it('does not retry the invitation or initialize Live again for an already claime
   const { fetcher } = setup({ duplicate: true });
   expect(await runProductionServiceChecks(event, { ...env, COMMERCE_VALIDATION_RUN_ID: `setup-and-initialize:${runId}:c7433a6e-64be-4117-b22b-35ef75daeaa2` }, fetcher)).toBeNull();
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+
+it('can resend the invitation independently of the already verified Live initialization', async () => {
+  const adminId = 'c7433a6e-64be-4117-b22b-35ef75daeaa2';
+  const email = 'lamaisondespyjamas@gmail.com';
+  const existing = setup();
+  const fetcher = vi.fn(async (url: string | URL | Request, init: RequestInit = {}) => {
+    const target = String(url);
+    if (target.endsWith('/auth/v1/admin/users/' + adminId)) return Response.json({ id: adminId, email });
+    if (target.endsWith('/auth/v1/admin/generate_link')) {
+      return Response.json({ id: adminId, email, verification_type: 'invite', hashed_token: 'a'.repeat(56) });
+    }
+    return existing.fetcher(url, init);
+  });
+  const result = await runProductionServiceChecks(event, {
+    ...env, ORDER_ADMIN_EMAIL: email,
+    COMMERCE_VALIDATION_RUN_ID: `resend-invitation:${runId}:${adminId}`,
+  }, fetcher);
+  expect(result?.checks.adminInvitation).toMatchObject({ ok: true, sent: true });
+  expect(fetcher.mock.calls.some(([url]) => String(url).includes('fedapay.com'))).toBe(false);
 });

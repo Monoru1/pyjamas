@@ -1,3 +1,4 @@
+import { isAdminInvitationTokenHash } from '../../src/lib/security/admin-invitation';
 import { storeIdentity } from '../../src/lib/legal/store-identity';
 import { checkoutTokenFromResponse, transactionFromResponse } from '../../src/lib/payments/fedapay';
 import { staffRecipients } from '../../src/lib/payments/staff-recipients';
@@ -23,8 +24,10 @@ const object = (value: unknown): Record<string, unknown> => value && typeof valu
 export async function runProductionServiceChecks(event: ProductionDeployEvent, env: Env, fetcher: typeof fetch = fetch) {
   const authorization = env.COMMERCE_VALIDATION_RUN_ID || '';
   const [mode, setupRunId, invitedAdminId, ...extra] = authorization.split(':');
-  const setupAndInitialize = mode === 'setup-and-initialize' && uuid.test(invitedAdminId ?? '') && extra.length === 0;
-  const runId = setupAndInitialize ? setupRunId : authorization;
+  const resendOnly = mode === 'resend-invitation';
+  const adminSetup = (resendOnly || mode === 'setup-and-initialize')
+    && uuid.test(invitedAdminId ?? '') && extra.length === 0;
+  const runId = adminSetup ? setupRunId : authorization;
   const commerceFlags = ['FEDAPAY_ENABLED', 'FEDAPAY_LIVE_APPROVED', 'PAYMENT_CHECKOUT_ENABLED', 'ORDER_NOTIFICATIONS_ENABLED'];
   const consistentConfiguration = ['false', 'true'].some(value => commerceFlags.every(key => env[key] === value));
   if (event.site?.id !== siteId || event.deploy?.context !== 'production' || event.deploy.branch !== 'main'
@@ -61,7 +64,7 @@ export async function runProductionServiceChecks(event: ProductionDeployEvent, e
     return typeof iso === 'string' ? iso : 'unrecognized';
   }
 
-  if (setupAndInitialize) {
+  if (adminSetup) {
     await check('adminInvitation', async () => {
       const expectedId = invitedAdminId;
       if (!expectedId || !uuid.test(expectedId) || !env.RESEND_API_KEY?.startsWith('re_') || !env.ORDER_EMAIL_FROM
@@ -78,7 +81,7 @@ export async function runProductionServiceChecks(event: ProductionDeployEvent, e
         method: 'POST', headers: dbHeaders, body: JSON.stringify({ type: 'invite', email: managerEmail }),
       }, 'auth_invite'));
       if (generated.id !== expectedId || generated.email !== managerEmail || generated.verification_type !== 'invite'
-        || typeof generated.hashed_token !== 'string' || !/^[a-f0-9]{64}$/i.test(generated.hashed_token)) {
+        || !isAdminInvitationTokenHash(generated.hashed_token)) {
         throw new CheckError('reserved_auth_invite_invalid');
       }
       // A fragment stays out of HTTP request URLs. The holder explicitly accepts in the browser,
@@ -102,35 +105,37 @@ La Maison des Pyjamas`,
       if (typeof message.id !== 'string' || !uuid.test(message.id)) throw new CheckError('email_acknowledgement_invalid');
       return { ok: true, sent: true, messageId: message.id };
     });
-    await check('fedapayLiveInitialization', async () => {
-      if (!liveKey) throw new CheckError('live_key_or_merchant_not_configured');
-      const amount = 100;
-      const purpose = 'technical_initialization';
-      const created = transactionFromResponse(object(await provider('/transactions', 'POST', {
-        description: 'La Maison des Pyjamas · contrôle technique sans débit',
-        amount, currency: { iso: 'XOF' }, callback_url: `${origin}/paiement`,
-        merchant_reference: runId, custom_metadata: { purpose, run_id: runId },
-        customer: {
-          firstname: 'La Maison', lastname: 'des Pyjamas', email: storeIdentity.email,
-          phone_number: { number: storeIdentity.phone.replace(/\s/g, ''), country: 'bj' },
-        },
-      })));
-      const path = `/transactions/${created.id}`;
-      const tx = transactionFromResponse(object(await provider(path)));
-      const currency = await transactionCurrency(tx);
-      const pending = tx.status === 'pending';
-      const matches = created.id === tx.id && Number(tx.amount) === amount && currency === 'XOF'
-        && tx.account_id === historical.merchant && tx.merchant_reference === runId && tx.custom_metadata?.purpose === purpose;
-      const result = { providerId: created.id, amountXof: amount, currency, pending, financialMutation: false, commercialOrderCreated: false };
-      if (!matches || !pending) return { ...result, ok: false, checkoutTokenGenerated: false };
-      try {
-        const url = checkoutTokenFromResponse(object(await provider(`${path}/token`, 'POST')), 'live');
-        const finalState = transactionFromResponse(object(await provider(path))).status;
-        return { ...result, ok: finalState === 'pending', pending: finalState === 'pending', checkoutTokenGenerated: true, checkoutHost: new URL(url).hostname };
-      } catch (error) {
-        return { ...result, ok: false, checkoutTokenGenerated: false, reason: error instanceof CheckError ? error.message : 'checkout_token_invalid' };
-      }
-    });
+    if (!resendOnly) {
+      await check('fedapayLiveInitialization', async () => {
+        if (!liveKey) throw new CheckError('live_key_or_merchant_not_configured');
+        const amount = 100;
+        const purpose = 'technical_initialization';
+        const created = transactionFromResponse(object(await provider('/transactions', 'POST', {
+          description: 'La Maison des Pyjamas · contrôle technique sans débit',
+          amount, currency: { iso: 'XOF' }, callback_url: `${origin}/paiement`,
+          merchant_reference: runId, custom_metadata: { purpose, run_id: runId },
+          customer: {
+            firstname: 'La Maison', lastname: 'des Pyjamas', email: storeIdentity.email,
+            phone_number: { number: storeIdentity.phone.replace(/\s/g, ''), country: 'bj' },
+          },
+        })));
+        const path = `/transactions/${created.id}`;
+        const tx = transactionFromResponse(object(await provider(path)));
+        const currency = await transactionCurrency(tx);
+        const pending = tx.status === 'pending';
+        const matches = created.id === tx.id && Number(tx.amount) === amount && currency === 'XOF'
+          && tx.account_id === historical.merchant && tx.merchant_reference === runId && tx.custom_metadata?.purpose === purpose;
+        const result = { providerId: created.id, amountXof: amount, currency, pending, financialMutation: false, commercialOrderCreated: false };
+        if (!matches || !pending) return { ...result, ok: false, checkoutTokenGenerated: false };
+        try {
+          const url = checkoutTokenFromResponse(object(await provider(`${path}/token`, 'POST')), 'live');
+          const finalState = transactionFromResponse(object(await provider(path))).status;
+          return { ...result, ok: finalState === 'pending', pending: finalState === 'pending', checkoutTokenGenerated: true, checkoutHost: new URL(url).hostname };
+        } catch (error) {
+          return { ...result, ok: false, checkoutTokenGenerated: false, reason: error instanceof CheckError ? error.message : 'checkout_token_invalid' };
+        }
+      });
+    }
   } else {
     await check('supabase', async () => {
       const variants = await db('product_variants?select=id,price,stock_quantity,products!inner(is_active,deleted_at)&is_active=eq.true&stock_quantity=gt.0&products.is_active=eq.true&products.deleted_at=is.null&limit=1');
