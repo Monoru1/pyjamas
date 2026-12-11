@@ -15,4 +15,4 @@ export async function proxy(request: NextRequest) {
   privateResponseHeaders(response.headers, nonce);
   return response;
 }
-export const config = { matcher: ['/admin', '/admin/:path*', '/paiement', '/auth/callback'] };
+export const config = { matcher: ['/admin', '/admin/:path*', '/paiement', '/auth/callback', '/auth/invitation'] };

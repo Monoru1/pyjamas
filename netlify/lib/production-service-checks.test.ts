@@ -94,3 +94,75 @@ it('stores only a safe error code when the provider returns a private failure bo
   expect(result?.checks.fedapay).toEqual({ ok: false, code: 'fedapay_http_401' });
   expect(JSON.stringify(result)).not.toContain('private@example.test');
 });
+
+it('resends only to the reserved admin and initializes one unpaid Live checkout', async () => {
+  const adminId = 'c7433a6e-64be-4117-b22b-35ef75daeaa2';
+  const email = 'lamaisondespyjamas@gmail.com';
+  const inviteSecret = 'a'.repeat(64);
+  const paymentToken = 'a-private-checkout-token';
+  const live = {
+    id: 1234, status: 'pending', amount: 100, currency: { iso: 'XOF' }, account_id: 101915,
+    merchant_reference: runId, custom_metadata: { purpose: 'technical_initialization', run_id: runId },
+  };
+  const existing = setup();
+  const fetcher = vi.fn(async (url: string | URL | Request, init: RequestInit = {}) => {
+    const target = String(url);
+    if (target.endsWith('/auth/v1/admin/users/' + adminId)) {
+      expect(init.method).toBe('GET');
+      return Response.json({ id: adminId, email });
+    }
+    if (target.endsWith('/auth/v1/admin/generate_link')) {
+      expect(init.method).toBe('POST');
+      expect(JSON.parse(String(init.body))).toEqual({ type: 'invite', email });
+      return Response.json({ id: adminId, email, verification_type: 'invite', hashed_token: inviteSecret });
+    }
+    if (target === 'https://api.resend.com/emails') {
+      expect(init.method).toBe('POST');
+      const mail = JSON.parse(String(init.body));
+      expect(mail.to).toEqual([email]);
+      expect(mail.text).toContain(`https://pyjamas25.netlify.app/auth/invitation#token_hash=${inviteSecret}`);
+      return Response.json({ id: '33333333-3333-4333-8333-333333333333' });
+    }
+    if (target.endsWith('/v1/transactions')) {
+      expect(init.method).toBe('POST');
+      expect(JSON.parse(String(init.body))).toEqual({
+        description: 'La Maison des Pyjamas · contrôle technique sans débit',
+        amount: 100, currency: { iso: 'XOF' }, callback_url: 'https://pyjamas25.netlify.app/paiement',
+        merchant_reference: runId, custom_metadata: { purpose: 'technical_initialization', run_id: runId },
+        customer: {
+          firstname: 'La Maison', lastname: 'des Pyjamas', email,
+          phone_number: { number: '+2290197338843', country: 'bj' },
+        },
+      });
+      return Response.json({ 'v1/transaction': live });
+    }
+    if (target.endsWith('/v1/transactions/1234/token')) {
+      expect(init.method).toBe('POST');
+      expect(init.body).toBeUndefined();
+      return Response.json({ 'v1/token': { url: `https://checkout.fedapay.com/${paymentToken}`, token: paymentToken } });
+    }
+    if (target.endsWith('/v1/transactions/1234')) {
+      expect(init.method).toBe('GET');
+      return Response.json({ 'v1/transaction': live });
+    }
+    return existing.fetcher(url, init);
+  });
+  const result = await runProductionServiceChecks(event, {
+    ...env, ORDER_ADMIN_EMAIL: `staff@example.test, ${email}`,
+    COMMERCE_VALIDATION_RUN_ID: `setup-and-initialize:${runId}:${adminId}`,
+  }, fetcher);
+  expect(result?.checks.adminInvitation).toMatchObject({ ok: true, sent: true });
+  expect(result?.checks.fedapayLiveInitialization).toMatchObject({
+    ok: true, pending: true, checkoutTokenGenerated: true, providerId: 1234, commercialOrderCreated: false,
+  });
+  expect(existing.writes).toHaveLength(2);
+  expect(JSON.stringify(existing.writes)).not.toContain(inviteSecret);
+  expect(JSON.stringify(existing.writes)).not.toContain(paymentToken);
+  expect(fetcher.mock.calls.filter(([url]) => String(url).endsWith('/v1/transactions'))).toHaveLength(1);
+});
+
+it('does not retry the invitation or initialize Live again for an already claimed setup run', async () => {
+  const { fetcher } = setup({ duplicate: true });
+  expect(await runProductionServiceChecks(event, { ...env, COMMERCE_VALIDATION_RUN_ID: `setup-and-initialize:${runId}:c7433a6e-64be-4117-b22b-35ef75daeaa2` }, fetcher)).toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
