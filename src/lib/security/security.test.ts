@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { safeMediaUrl, safeSocialUrl, trustedSiteOrigin } from './urls';
 import { privateContentSecurityPolicy, privateResponseHeaders } from './policy';
 import { readLimitedBody, requireJsonRequest, requireBrowserOrigin, UUID_PATTERN } from '../payments/read-body';
@@ -21,6 +21,14 @@ describe('private browser policy', () => {
     expect(headers.get('netlify-cdn-cache-control')).toBe('no-store');
     expect(headers.get('referrer-policy')).toBe('no-referrer');
     expect(()=>privateContentSecurityPolicy("';script-src *")).toThrow();
+  });
+  it('allows the configured Supabase origin in connect-src, and nothing else', () => {
+    const connectSrc = () => privateContentSecurityPolicy('a'.repeat(48)).split(';').find(v=>v.trim().startsWith('connect-src '))!;
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://fixture.supabase.co');
+    expect(connectSrc().split(/\s+/)).toContain('https://fixture.supabase.co');
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://evil.test');
+    expect(connectSrc()).not.toContain('evil.test');
+    vi.unstubAllEnvs();
   });
 });
 describe('request parsing boundaries', () => {
